@@ -199,3 +199,4 @@ static USART8_TX: Map<&str, u8> = phf_map! {
     "pc8" => 1,
     "pd13" => 0,
 };
+

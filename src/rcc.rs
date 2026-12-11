@@ -99,3 +99,4 @@ parameter!(
     PLLSourceType,
     [RCC_PLLSOURCE_HSI, RCC_PLLSOURCE_HSI48, RCC_PLLSOURCE_HSE]
 );
+

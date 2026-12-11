@@ -44,3 +44,4 @@ parameter!(
     [I2C_Standard, I2C_Fast, I2C_Fast_Plus],
     default = I2C_Standard
 );
+

@@ -102,3 +102,5 @@ if __name__ == '__main__':
     imports = 'use phf::{phf_map, Map};\n\n'
 
     print(imports + af_map_string + outstring)
+
+

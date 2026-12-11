@@ -25,7 +25,7 @@ $ cube2rust path/to/project_directory
 ```
 
 ## Currently supported
-* Only STM32F0
+* Only STM32F0, STM32F4
 * GPIO, RCC, SPI, USART, I2C
 
 ## License

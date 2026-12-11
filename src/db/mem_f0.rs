@@ -114,3 +114,5 @@ pub static MEMORY_SIZES: Map<&str, MemSize> = phf_map! {
     "STM32F098VCHx" => MemSize{flash: 256, ram: 32},
     "STM32F098VCTx" => MemSize{flash: 256, ram: 32},
 };
+
+

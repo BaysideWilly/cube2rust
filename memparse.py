@@ -53,3 +53,5 @@ if __name__ == '__main__':
               'use super::MemSize;\n\n'
 
     print(imports + mem_sizes_string)
+
+

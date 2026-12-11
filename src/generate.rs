@@ -10,7 +10,8 @@ use crate::{Config, MCUFamily};
 pub fn generate_main(config: &Config) -> anyhow::Result<String> {
     let hal = match config.mcu_family {
         MCUFamily::STM32F0 => "stm32f0xx_hal",
-        _ => todo!("Only STM32F0 supported for now"),
+        MCUFamily::STM32F4 => "stm32f4xx_hal",
+        _ => todo!("Only STM32F0 and STM32F4 supported for now"),
     };
 
     let mut imports = GeneratedString::new();
@@ -18,8 +19,10 @@ pub fn generate_main(config: &Config) -> anyhow::Result<String> {
     imports.line("#![no_std]");
     imports.line("#![no_main]");
     imports.empty_line();
-    imports.line("use crate::hal::{prelude::*, stm32};");
-    imports.line("use cortex_m::interrupt;");
+    imports.line("use crate::hal::{pac, prelude::*};");
+    if config.mcu_family == MCUFamily::STM32F0 {
+        imports.line("use cortex_m::interrupt;");
+    }
     imports.line("use cortex_m_rt::entry;");
     imports.line("use panic_halt as _;");
     imports.line(f!("use {hal} as hal;"));
@@ -31,24 +34,22 @@ pub fn generate_main(config: &Config) -> anyhow::Result<String> {
     main_func.line("fn main() -> ! {");
     main_func.indent_right();
 
-    main_func.line("let mut p = stm32::Peripherals::take().unwrap();");
+    main_func.line("let mut p = pac::Peripherals::take().unwrap();");
 
-    add_rcc(&mut main_func, &config);
-
-    add_ports(&mut main_func, &config);
-
-    add_gpios(&mut main_func, &config);
+    add_rcc(&mut main_func, config);
+    add_ports(&mut main_func, config);
+    add_gpios(&mut main_func, config);
 
     for spi in config.spis.iter() {
-        add_spi(&mut main_func, &mut imports, spi);
+        add_spi(&mut main_func, &mut imports, spi, config.mcu_family);
     }
 
     for usart in config.usarts.iter() {
-        add_usart(&mut main_func, &mut imports, usart);
+        add_usart(&mut main_func, &mut imports, usart, config.mcu_family);
     }
 
     for i2c in config.i2cs.iter() {
-        add_i2c(&mut main_func, &mut imports, i2c);
+        add_i2c(&mut main_func, &mut imports, i2c, config.mcu_family);
     }
 
     main_func.line("loop {}");
@@ -60,32 +61,62 @@ pub fn generate_main(config: &Config) -> anyhow::Result<String> {
 }
 
 fn add_rcc(string: &mut GeneratedString, config: &Config) {
-    string.line("let mut rcc = p");
-    string.indent_right();
-    string.line(".RCC");
-    string.line(".configure()");
-    match config.rcc.clock_source {
-        ClockSource::HSI => {}
-        ClockSource::HSI48 => string.line(".hsi48()"),
-        ClockSource::HSE(HSEMode::NotBypassed(freq)) => string.line(f!(
-            ".hse({freq}.hz(), hal::rcc::HSEBypassMode::NotBypassed)"
-        )),
-        ClockSource::HSE(HSEMode::Bypassed(freq)) => {
-            string.line(f!(".hse({freq}.hz(), hal::rcc::HSEBypassMode::Bypassed)"))
+    match config.mcu_family {
+        MCUFamily::STM32F0 => {
+            string.line("let mut rcc = p");
+            string.indent_right();
+            string.line(".RCC");
+            string.line(".configure()");
+            match config.rcc.clock_source {
+                ClockSource::HSI => {}
+                ClockSource::HSI48 => string.line(".hsi48()"),
+                ClockSource::HSE(HSEMode::NotBypassed(freq)) => string.line(f!(
+                    ".hse({freq}.hz(), hal::rcc::HSEBypassMode::NotBypassed)"
+                )),
+                ClockSource::HSE(HSEMode::Bypassed(freq)) => {
+                    string.line(f!(".hse({freq}.hz(), hal::rcc::HSEBypassMode::Bypassed)"))
+                }
+            }
+            if let Some(sysclk_freq) = config.rcc.sysclk_freq {
+                string.line(f!(".sysclk({sysclk_freq}.hz())"));
+            }
+            if let Some(hclk_freq) = config.rcc.hclk_freq {
+                string.line(f!(".hclk({hclk_freq}.hz())"));
+            }
+            if let Some(apb1_freq) = config.rcc.apb1_freq {
+                string.line(f!(".pclk({apb1_freq}.hz())"));
+            }
+            string.line(".freeze(&mut p.FLASH);");
+            string.indent_left();
         }
+        MCUFamily::STM32F4 => {
+            string.line("let rcc = p.RCC.constrain();");
+            string.line("let clocks = rcc");
+            string.indent_right();
+            string.line(".cfgr");
+            match config.rcc.clock_source {
+                ClockSource::HSI | ClockSource::HSI48 => {}
+                ClockSource::HSE(HSEMode::NotBypassed(freq)) => {
+                    string.line(f!(".use_hse({freq}.Hz())"));
+                }
+                ClockSource::HSE(HSEMode::Bypassed(freq)) => {
+                    string.line(f!(".use_hse({freq}.Hz()).bypass_hse_oscillator()"));
+                }
+            }
+            if let Some(sysclk_freq) = config.rcc.sysclk_freq {
+                string.line(f!(".sysclk({sysclk_freq}.Hz())"));
+            }
+            if let Some(hclk_freq) = config.rcc.hclk_freq {
+                string.line(f!(".hclk({hclk_freq}.Hz())"));
+            }
+            if let Some(apb1_freq) = config.rcc.apb1_freq {
+                string.line(f!(".pclk1({apb1_freq}.Hz())"));
+            }
+            string.line(".freeze();");
+            string.indent_left();
+        }
+        _ => unreachable!(),
     }
-
-    if let Some(sysclk_freq) = config.rcc.sysclk_freq {
-        string.line(f!(".sysclk({sysclk_freq}.hz())"));
-    }
-    if let Some(hclk_freq) = config.rcc.hclk_freq {
-        string.line(f!(".hclk({hclk_freq}.hz())"));
-    }
-    if let Some(apb1_freq) = config.rcc.apb1_freq {
-        string.line(f!(".pclk({apb1_freq}.hz())"));
-    }
-    string.line(".freeze(&mut p.FLASH);");
-    string.indent_left();
     string.empty_line();
 }
 
@@ -108,7 +139,13 @@ fn add_ports(string: &mut GeneratedString, config: &Config) {
         let gpio_names = gpio_names.join(", ");
         let registers = registers.join(", ");
 
-        string.line(f!("let _{port_lower} = p.GPIO{port}.split(&mut rcc);"));
+        match config.mcu_family {
+            MCUFamily::STM32F0 => {
+                string.line(f!("let _{port_lower} = p.GPIO{port}.split(&mut rcc);"))
+            }
+            MCUFamily::STM32F4 => string.line(f!("let _{port_lower} = p.GPIO{port}.split();")),
+            _ => unreachable!(),
+        }
         string.line(f!("let ({gpio_names}) = ({registers});"));
     }
     string.empty_line();
@@ -149,19 +186,34 @@ fn configure_gpio(gpio: &GpioPin, mcu_family: MCUFamily) -> String {
             ModeOutputType::GPIO_MODE_OUTPUT_PP => match gpio.speed.unwrap_or_default() {
                 SpeedType::GPIO_SPEED_FREQ_LOW => f!("into_push_pull_output"),
                 SpeedType::GPIO_SPEED_FREQ_MEDIUM => f!("into_push_pull_output_hs"),
-
                 _ => todo!("{} higher speeds for", name),
             },
         },
-        SignalType::Peripheral(ref name) => {
-            let af = get_alternate_function(mcu_family, gpio, name);
-            f!("into_alternate_af{af}")
+        SignalType::Peripheral(ref sig_name) => {
+            let af = get_alternate_function(mcu_family, gpio, sig_name);
+            return match mcu_family {
+                MCUFamily::STM32F0 => {
+                    f!("interrupt::free(|cs| {gpio.register}.{af}(cs))")
+                }
+                MCUFamily::STM32F4 => f!("{gpio.register}.{af}"),
+                _ => unreachable!(),
+            };
         }
     };
-    f!("interrupt::free(|cs| {gpio.register}.{func}(cs))")
+
+    match mcu_family {
+        MCUFamily::STM32F0 => f!("interrupt::free(|cs| {gpio.register}.{func}(cs))"),
+        MCUFamily::STM32F4 => f!("{gpio.register}.{func}()"),
+        _ => unreachable!(),
+    }
 }
 
-fn add_spi(main_func: &mut GeneratedString, imports: &mut GeneratedString, spi: &SPI) {
+fn add_spi(
+    main_func: &mut GeneratedString,
+    imports: &mut GeneratedString,
+    spi: &SPI,
+    mcu_family: MCUFamily,
+) {
     let polarity = match spi.polarity.unwrap_or_default() {
         CLKPolarity::SPI_POLARITY_LOW => "IdleLow",
         CLKPolarity::SPI_POLARITY_HIGH => "IdleHigh",
@@ -174,60 +226,120 @@ fn add_spi(main_func: &mut GeneratedString, imports: &mut GeneratedString, spi: 
 
     imports.line("use hal::spi::{Spi, Mode, Phase, Polarity};");
 
-    main_func.line(f!("let mut {spi.name_lower} = Spi::{spi.name_lower}("));
-    main_func.indent_right();
-    main_func.line(f!("p.{spi.name_upper},"));
-    main_func.line(f!(
-        "({spi.name_lower}_sck, {spi.name_lower}_miso, {spi.name_lower}_mosi),"
-    ));
-    main_func.line("Mode {");
-    main_func.indent_right();
-    main_func.line(f!("polarity: Polarity::{polarity},"));
-    main_func.line(f!("phase: Phase::{phase},"));
-    main_func.indent_left();
-    main_func.line("},");
-    main_func.line(f!("{spi.baudrate.0}.hz(),"));
-    main_func.line("&mut rcc");
-    main_func.indent_left();
-    main_func.line(");");
+    match mcu_family {
+        MCUFamily::STM32F0 => {
+            main_func.line(f!("let mut {spi.name_lower} = Spi::{spi.name_lower}("));
+            main_func.indent_right();
+            main_func.line(f!("p.{spi.name_upper},"));
+            main_func.line(f!(
+                "({spi.name_lower}_sck, {spi.name_lower}_miso, {spi.name_lower}_mosi),"
+            ));
+            main_func.line("Mode {");
+            main_func.indent_right();
+            main_func.line(f!("polarity: Polarity::{polarity},"));
+            main_func.line(f!("phase: Phase::{phase},"));
+            main_func.indent_left();
+            main_func.line("},");
+            main_func.line(f!("{spi.baudrate.0}.hz(),"));
+            main_func.line("&mut rcc");
+            main_func.indent_left();
+            main_func.line(");");
+        }
+        MCUFamily::STM32F4 => {
+            main_func.line(f!("let mut {spi.name_lower} = Spi::new("));
+            main_func.indent_right();
+            main_func.line(f!("p.{spi.name_upper},"));
+            main_func.line(f!(
+                "({spi.name_lower}_sck, {spi.name_lower}_miso, {spi.name_lower}_mosi),"
+            ));
+            main_func.line("Mode {");
+            main_func.indent_right();
+            main_func.line(f!("polarity: Polarity::{polarity},"));
+            main_func.line(f!("phase: Phase::{phase},"));
+            main_func.indent_left();
+            main_func.line("},");
+            main_func.line(f!("{spi.baudrate.0}.Hz(),"));
+            main_func.line("&clocks,");
+            main_func.indent_left();
+            main_func.line(");");
+        }
+        _ => unreachable!(),
+    }
     main_func.empty_line();
 }
 
-fn add_usart(main_func: &mut GeneratedString, imports: &mut GeneratedString, usart: &USART) {
+fn add_usart(
+    main_func: &mut GeneratedString,
+    imports: &mut GeneratedString,
+    usart: &USART,
+    mcu_family: MCUFamily,
+) {
     let baudrate = usart.baudrate.unwrap_or(38400);
 
     imports.line("use hal::serial::Serial;");
 
-    main_func.line(f!(
-        "let mut {usart.name_lower} = Serial::{usart.name_lower}("
-    ));
-    main_func.indent_right();
-    main_func.line(f!("p.{usart.name_upper},"));
-    main_func.line(f!("({usart.name_lower}_tx, {usart.name_lower}_rx),"));
-    main_func.line(f!("{baudrate}.bps(),"));
-    main_func.line("&mut rcc");
-    main_func.indent_left();
-    main_func.line(");");
+    match mcu_family {
+        MCUFamily::STM32F0 => {
+            main_func.line(f!(
+                "let mut {usart.name_lower} = Serial::{usart.name_lower}("
+            ));
+            main_func.indent_right();
+            main_func.line(f!("p.{usart.name_upper},"));
+            main_func.line(f!("({usart.name_lower}_tx, {usart.name_lower}_rx),"));
+            main_func.line(f!("{baudrate}.bps(),"));
+            main_func.line("&mut rcc");
+            main_func.indent_left();
+            main_func.line(");");
+        }
+        MCUFamily::STM32F4 => {
+            main_func.line(f!("let mut {usart.name_lower} = Serial::new("));
+            main_func.indent_right();
+            main_func.line(f!("p.{usart.name_upper},"));
+            main_func.line(f!("({usart.name_lower}_tx, {usart.name_lower}_rx),"));
+            main_func.line(f!("{baudrate}.bps(),"));
+            main_func.line("&clocks,");
+            main_func.indent_left();
+            main_func.line(").unwrap();");
+        }
+        _ => unreachable!(),
+    }
     main_func.empty_line();
 }
-
-fn add_i2c(main_func: &mut GeneratedString, imports: &mut GeneratedString, i2c: &I2C) {
+fn add_i2c(
+    main_func: &mut GeneratedString,
+    imports: &mut GeneratedString,
+    i2c: &I2C,
+    mcu_family: MCUFamily,
+) {
     imports.line("use hal::i2c::I2c;");
-
     let speed: u32 = match i2c.mode.unwrap_or_default() {
         Mode::I2C_Standard => 100,
         Mode::I2C_Fast => 400,
         Mode::I2C_Fast_Plus => 1000,
     };
-
-    main_func.line(f!("let mut {i2c.name_lower} = I2c::{i2c.name_lower}("));
-    main_func.indent_right();
-    main_func.line(f!("p.{i2c.name_upper},"));
-    main_func.line(f!("({i2c.name_lower}_scl, {i2c.name_lower}_sda),"));
-    main_func.line(f!("{speed}.khz(),"));
-    main_func.line("&mut rcc");
-    main_func.indent_left();
-    main_func.line(");");
+    match mcu_family {
+        MCUFamily::STM32F0 => {
+            main_func.line(f!("let mut {i2c.name_lower} = I2c::{i2c.name_lower}("));
+            main_func.indent_right();
+            main_func.line(f!("p.{i2c.name_upper},"));
+            main_func.line(f!("({i2c.name_lower}_scl, {i2c.name_lower}_sda),"));
+            main_func.line(f!("{speed}.khz(),"));
+            main_func.line("&mut rcc");
+            main_func.indent_left();
+            main_func.line(");");
+        }
+        MCUFamily::STM32F4 => {
+            main_func.line(f!("let mut {i2c.name_lower} = I2c::new("));
+            main_func.indent_right();
+            main_func.line(f!("p.{i2c.name_upper},"));
+            main_func.line(f!("({i2c.name_lower}_scl, {i2c.name_lower}_sda),"));
+            main_func.line(f!("{speed}.kHz(),"));
+            main_func.line("&clocks,");
+            main_func.indent_left();
+            main_func.line(");");
+        }
+        _ => unreachable!(),
+    }
     main_func.empty_line();
 }
 
@@ -243,18 +355,9 @@ pub fn generate_cargo_config(config: &Config) -> String {
 rustflags = [
   # LLD (shipped with the Rust toolchain) is used as the default linker
   "-C", "link-arg=-Tlink.x",
-
-  # if you run into problems with LLD switch to the GNU linker by commenting out
-  # this line
-  # "-C", "linker=arm-none-eabi-ld",
-
-  # if you need to link to pre-compiled C libraries provided by a C toolchain
-  # use GCC as the linker by commenting out both lines above and then
-  # uncommenting the three lines below
-  # "-C", "linker=arm-none-eabi-gcc",
-  # "-C", "link-arg=-Wl,-Tlink.x",
-  # "-C", "link-arg=-nostartfiles",
 ]
+
+runner = "probe-rs run --chip STM32F401CCUx"
 
 [build]
 "#,
@@ -272,21 +375,22 @@ rustflags = [
 }
 
 pub fn generate_dependencies(config: &Config) -> anyhow::Result<String> {
-    let hal_crate = match config.mcu_family {
-        MCUFamily::STM32F0 => "stm32f0xx-hal",
+    let (hal_crate, features) = match config.mcu_family {
+        MCUFamily::STM32F0 => {
+            let feature = get_feature(config)?;
+            ("stm32f0xx-hal", f!("[\"{feature}\", \"rt\"]"))
+        }
+        MCUFamily::STM32F4 => ("stm32f4xx-hal", String::from("[\"stm32f401\"]")),
         _ => todo!("other hal crates"),
     };
 
-    let feature = get_feature(config)?;
-
-    let mut filecontent =
-        f!("{hal_crate} = {{version = \"*\", features = [\"{feature}\", \"rt\"]}}");
+    let mut filecontent = f!("{hal_crate} = {{ version = \"0.21.0\", features = {features} }}");
 
     filecontent.push_str(
         r#"
-cortex-m = "*"
-cortex-m-rt = "*"
-panic-halt = "*"
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.3"
+panic-halt = "0.2.0"
 
 [profile.dev.package."*"]
 # opt-level = "z"
@@ -301,12 +405,17 @@ panic-halt = "*"
 
 pub fn generate_memory_x(config: &Config) -> anyhow::Result<String> {
     let mem_size = get_mem_size(config);
+    let flash_origin = match config.mcu_family {
+        MCUFamily::STM32F4 => "0x08000000",
+        _ => "0x00000000",
+    };
 
     Ok(f!("\
 MEMORY
 {{
-  FLASH : ORIGIN = 0x00000000, LENGTH = {mem_size.flash}K
+  FLASH : ORIGIN = {flash_origin}, LENGTH = {mem_size.flash}K
   RAM : ORIGIN = 0x20000000, LENGTH = {mem_size.ram}K
 }}
 "))
 }
+

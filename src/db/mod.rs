@@ -5,22 +5,38 @@ pub fn get_alternate_function(
     mcu_family: MCUFamily,
     gpio: &GpioPin,
     peripheral_function: &str,
-) -> u8 {
-    let map = match mcu_family {
-        MCUFamily::STM32F0 => &af_f0::AF_MAP,
+) -> String {
+    match mcu_family {
+        MCUFamily::STM32F0 => {
+            let af = af_f0::AF_MAP
+                .get(peripheral_function)
+                .unwrap_or_else(|| todo!("Alternate functions for {}", peripheral_function))
+                .get(gpio.register.as_str())
+                .unwrap_or_else(|| {
+                    todo!(
+                        "Alternate function for {}:{}",
+                        gpio.register,
+                        peripheral_function
+                    )
+                });
+            f!("into_alternate_af{af}")
+        }
+        MCUFamily::STM32F4 => {
+            let conv = af_f4::AF_MAP
+                .get(peripheral_function)
+                .unwrap_or_else(|| todo!("Alternate functions for {}", peripheral_function))
+                .get(gpio.register.as_str())
+                .unwrap_or_else(|| {
+                    todo!(
+                        "Alternate function for {}:{}",
+                        gpio.register,
+                        peripheral_function
+                    )
+                });
+            conv.to_string()
+        }
         _ => todo!("other AF_MAPs"),
-    };
-
-    *map.get(peripheral_function)
-        .unwrap_or_else(|| todo!("Alternate functions for {}", peripheral_function))
-        .get(gpio.register.as_str())
-        .unwrap_or_else(|| {
-            todo!(
-                "Alternate function for {}:{}",
-                gpio.register,
-                peripheral_function
-            )
-        })
+    }
 }
 
 pub struct MemSize {
@@ -31,6 +47,7 @@ pub struct MemSize {
 pub fn get_mem_size(config: &Config) -> &MemSize {
     let map = match config.mcu_family {
         MCUFamily::STM32F0 => &mem_f0::MEMORY_SIZES,
+        MCUFamily::STM32F4 => &mem_f4::MEMORY_SIZES,
         _ => todo!("other MEMORY_SIZES"),
     };
 
@@ -43,12 +60,11 @@ pub fn get_feature(config: &Config) -> anyhow::Result<&'static str> {
 
     let features = match config.mcu_family {
         MCUFamily::STM32F0 => features::F0_FEATURES,
+        MCUFamily::STM32F4 => features::F4_FEATURES,
         _ => todo!("More features"),
     };
 
     for feature in features {
-        // x can be any word character
-        // "stm32f030x4" -> Regex::new(r"^stm32f030\w4")
         let regex = Regex::new(&("^".to_string() + &feature.replace("x", r"\w"))).unwrap();
 
         if regex.is_match(&mcu_name) {
@@ -60,5 +76,8 @@ pub fn get_feature(config: &Config) -> anyhow::Result<&'static str> {
 }
 
 mod af_f0;
+mod af_f4;
 mod features;
 mod mem_f0;
+mod mem_f4;
+

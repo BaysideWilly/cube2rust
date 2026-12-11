@@ -39,7 +39,7 @@ pub fn get_gpios(config: &ConfigParams<'_>) -> anyhow::Result<(Vec<char>, Vec<Gp
 
         // Don't count external clock sources as GPIOs
         if let SignalType::Peripheral(ref signal) = gpio.signal {
-            if signal == "RCC_OSC_OUT" || signal == "RCC_OSC_IN" {
+            if signal.starts_with("RCC_OSC") || signal.starts_with("SYS_JT") {
                 continue;
             }
         };
@@ -123,6 +123,7 @@ impl TryFrom<&str> for SignalType {
             "GPIO_Input" => Ok(SignalType::GpioInput),
             "GPIO_Output" => Ok(SignalType::GpioOutput),
             "GPIO_Analog" => Ok(SignalType::AdcInput),
+            _ if text.starts_with("GPXTI") => Ok(SignalType::GpioInput),
             _ => Ok(SignalType::Peripheral(String::from(text))),
         }
     }
@@ -149,3 +150,5 @@ parameter!(
     ],
     default = GPIO_SPEED_FREQ_LOW
 );
+
+

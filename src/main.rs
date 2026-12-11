@@ -51,3 +51,4 @@ Please submit an issue: https://github.com/dimpolo/cube2rust"
         process::exit(1);
     })
 }
+

@@ -140,8 +140,17 @@ pub fn parse_ioc(file_content: &str) -> ConfigParams<'_> {
 }
 
 fn cargo_init(project_dir: &Path) -> anyhow::Result<bool> {
+    let cargo_toml_path = if project_dir.eq(Path::new("")) {
+        Path::new("Cargo.toml").to_path_buf()
+    } else {
+        project_dir.join("Cargo.toml")
+    };
+
+    if cargo_toml_path.exists() {
+        return Ok(false);
+    }
+
     let output = if project_dir.eq(Path::new("")) {
-        // empty path as current_dir doesn't work, not sure why
         Command::new("cargo").arg("init").output()
     } else {
         Command::new("cargo")
@@ -151,8 +160,8 @@ fn cargo_init(project_dir: &Path) -> anyhow::Result<bool> {
     }
     .context("cargo init")?;
 
-    let output = String::from_utf8(output.stderr).unwrap();
-    Ok(output.contains("Created binary (application) package"))
+    ensure!(output.status.success(), "cargo init failed");
+    Ok(true)
 }
 
 /// Generates a rust project from the given configuration
@@ -189,10 +198,10 @@ pub fn generate(project_dir: &Path, config: Config) -> anyhow::Result<()> {
     // .cargo/config
     let cargo_config = generate::generate_cargo_config(&config);
 
-    let path_to_cargo_cofig = project_dir.join(".cargo/config");
+    let path_to_cargo_cofig = project_dir.join(".cargo/config.toml");
     fs::create_dir_all(path_to_cargo_cofig.parent().unwrap()).unwrap();
     fs::write(path_to_cargo_cofig, cargo_config).context("write to config")?;
-    println!("Generated .cargo/config");
+    println!("Generated .cargo/config.toml");
 
     // memory.x
     let memory_config = generate::generate_memory_x(&config)?;
@@ -201,5 +210,26 @@ pub fn generate(project_dir: &Path, config: Config) -> anyhow::Result<()> {
     fs::write(path_to_memory_x, memory_config).context("write to memory.x")?;
     println!("Generated memory.x");
 
+    // build.rs
+    let build_rs = r#"use std::env;
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+
+fn main() {
+    let out = &PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    File::create(out.join("memory.x"))
+        .unwrap()
+        .write_all(include_bytes!("memory.x"))
+        .unwrap();
+    println!("cargo:rustc-link-search={}", out.display());
+    println!("cargo:rerun-if-changed=memory.x");
+}
+"#;
+    let path_to_build_rs = project_dir.join("build.rs");
+    fs::write(path_to_build_rs, build_rs).context("write to build.rs")?;
+    println!("Generated build.rs");
+
     Ok(())
 }
+

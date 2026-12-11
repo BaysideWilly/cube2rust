@@ -127,3 +127,4 @@ impl GeneratedString {
         self.indent = self.indent.saturating_sub(4);
     }
 }
+

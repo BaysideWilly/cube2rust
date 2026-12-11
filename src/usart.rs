@@ -29,3 +29,4 @@ pub fn get_usarts(config: &ConfigParams<'_>) -> anyhow::Result<Vec<USART>> {
     }
     Ok(usarts)
 }
+
